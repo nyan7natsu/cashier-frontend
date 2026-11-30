@@ -56,3 +56,21 @@ export function tick(): void {
     // 振動できない端末は何もしない
   }
 }
+
+/**
+ * PC のキーボードを聞く。handler が true を返したキーは、ブラウザの既定の動き
+ * （フォーカスしているボタンを押す、など）を止める。
+ *
+ * - el が画面から外れたら聞くのをやめる
+ * - ダイアログを開いているとき、入力欄にいるとき、修飾キー付き・変換中のキーは渡さない
+ */
+export function onKeys(el: Element, handler: (e: KeyboardEvent) => boolean): void {
+  const listener = (e: KeyboardEvent) => {
+    if (!el.isConnected) return document.removeEventListener("keydown", listener);
+    if (document.querySelector("dialog[open]") || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (handler(e)) e.preventDefault();
+  };
+  document.addEventListener("keydown", listener);
+}

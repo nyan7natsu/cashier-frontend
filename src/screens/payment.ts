@@ -1,9 +1,10 @@
 import type { App } from "../app.ts";
-import { h, tick, toast } from "../dom.ts";
+import { h, onKeys, tick, toast } from "../dom.ts";
 import { emptyTally, makeChange, tallyTotal, yen, type Denom, type Tally } from "../money.ts";
 import { changeChips, denomName, moneyIcon } from "../money-view.ts";
 import { config } from "../config.ts";
 import { confirmSale } from "../sale.ts";
+import { cartTicket, checkoutLayer } from "./checkout.ts";
 
 const GRID: readonly Denom[] = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
 const MAX_DIGITS = 6;
@@ -41,6 +42,17 @@ export function renderPayment(app: App): HTMLElement {
   const discountButton = h("button", { class: "link pay__discount", hidden: !config.showDiscount, onclick: () => openDiscount() });
 
   const confirm = h("button", { class: "btn btn--primary", onclick: () => onConfirm() });
+  // 現金以外の支払い方法。押すとその場で、その方法で払ってもらったものとして確定する
+  const methodButtons = app.paymentMethods.map((m) =>
+    h("button", { class: "method", type: "button", onclick: () => payWith(m.id) }, m.name),
+  );
+  const methods = h(
+    "div",
+    { class: "methods", hidden: methodButtons.length === 0, role: "group", "aria-label": "現金以外で払う" },
+    ...methodButtons,
+  );
+  // 横向きのときに真ん中に出す明細
+  const ticket = h("aside", { class: "checkout__ticket ticket", "aria-label": "明細" });
 
   const info = h(
     "div",
@@ -53,7 +65,7 @@ export function renderPayment(app: App): HTMLElement {
     ),
     subtotalRow,
     discountRows,
-    h("div", { class: "row row--small" }, h("span", { class: "row__label" }, `合計（${app.itemCount}点）`), totalValue),
+    h("div", { class: "row row--small pay__total" }, h("span", { class: "row__label" }, `合計（${app.itemCount}点）`), totalValue),
     h("div", { class: "row" }, depositLabel, h("span", { class: "pay__depositbox" }, clearInput, depositValue)),
     changeBox,
     changeDetail,
@@ -126,6 +138,7 @@ export function renderPayment(app: App): HTMLElement {
     const short = deposit < total;
 
     const auto = app.autoDiscount;
+    ticket.replaceChildren(...cartTicket(app));
     subtotalRow.hidden = app.totalDiscount === 0;
     subtotalRow.lastElementChild!.textContent = yen(app.subtotal);
     const discountRow = (label: string, amount: number) =>
@@ -158,6 +171,8 @@ export function renderPayment(app: App): HTMLElement {
       h("button", { class: "link pay__fix", onclick: () => openBreakdown() }, "直す"),
     );
 
+    for (const b of methodButtons) b.disabled = !app.canConfirm;
+
     if (app.register === "closed") {
       confirm.textContent = "閉局中は確定できません";
       confirm.className = "btn btn--blocked";
@@ -188,6 +203,16 @@ export function renderPayment(app: App): HTMLElement {
       cashNote.className = "cash-note";
       cashNote.textContent = "";
     }
+  }
+
+  /** 現金以外で払ってもらった。打った金額や受け取ったお金の内訳は使わない */
+  function payWith(method: string): void {
+    if (app.register === "unauthorized") return app.askPassword();
+    if (!app.canConfirm) {
+      toast("レジが閉じています。開けてもらってから確定してください");
+      return;
+    }
+    confirmSale(app, method);
   }
 
   function onConfirm(): void {
@@ -365,14 +390,7 @@ export function renderPayment(app: App): HTMLElement {
 
   // ---- PC のキーボード ----
   // 数字（テンキーも）で預かりを打つ。Backspace で 1 文字、Delete で全部消す。Enter で確定、Esc で商品に戻る
-  const onKey = (e: KeyboardEvent) => {
-    // この画面から離れたら、聞くのをやめる
-    if (!keys.isConnected) return document.removeEventListener("keydown", onKey);
-    // 値引きや内訳のダイアログを開いているとき、入力欄にいるとき、修飾キー付きのときは何もしない
-    if (document.querySelector("dialog[open]") || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-    const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-
+  onKeys(keys, (e) => {
     let pressed: string | null = null;
     if (/^[0-9]$/.test(e.key)) {
       typeIn(e.key);
@@ -383,21 +401,22 @@ export function renderPayment(app: App): HTMLElement {
     } else if (e.key === "Delete") {
       setInput("");
     } else if (e.key === "Enter") {
-      onConfirm();
+      // 商品の画面で Enter を押しっぱなしにしたまま、確定まで進まないように
+      if (!e.repeat) onConfirm();
     } else if (e.key === "Escape") {
       app.go("products");
     } else {
-      return;
+      return false;
     }
-    e.preventDefault();
     // 押したキーを画面のキーパッドでも光らせる
     if (pressed) {
       const button = [...keys.querySelectorAll<HTMLButtonElement>(".key")].find((b) => b.textContent === pressed);
       button?.classList.add("is-pressed");
       window.setTimeout(() => button?.classList.remove("is-pressed"), 120);
     }
-  };
-  document.addEventListener("keydown", onKey);
+    return true;
+  });
 
-  return h("div", { class: "screen screen--payment" }, info, keys, foot);
+  const panel = h("div", { class: "screen screen--payment" }, info, methods, keys, foot);
+  return checkoutLayer(app, "payment", panel, ticket, () => app.go("products"));
 }

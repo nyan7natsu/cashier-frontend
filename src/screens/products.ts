@@ -1,5 +1,5 @@
 import type { App } from "../app.ts";
-import { h, tick, toast } from "../dom.ts";
+import { h, onKeys, tick, toast } from "../dom.ts";
 import { yen } from "../money.ts";
 
 export function renderProducts(app: App): HTMLElement {
@@ -88,18 +88,28 @@ export function renderProducts(app: App): HTMLElement {
         "button",
         {
           class: "btn btn--primary",
-          onclick: () => {
-            if (app.cart.size === 0) {
-              toast("商品を選んでください");
-              return;
-            }
-            app.go("payment");
-          },
+          onclick: () => goPayment(),
         },
         "お会計 →",
       ),
     ),
   );
+
+  function goPayment(): void {
+    if (app.cart.size === 0) {
+      toast("商品を選んでください");
+      return;
+    }
+    app.go("payment");
+  }
+
+  // PC では Enter でお会計へ。
+  // 会計の画面の下にもこの画面を暗くして敷いているので、商品の画面にいるときだけ受ける
+  onKeys(list, (e) => {
+    if (app.screen !== "products" || e.key !== "Enter") return false;
+    if (!e.repeat) goPayment();
+    return true;
+  });
 
   function change(id: number, delta: number): void {
     if (delta < 0 && app.qty(id) === 0) return;

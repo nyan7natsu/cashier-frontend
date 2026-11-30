@@ -17,6 +17,16 @@ export type Product = {
   enabled?: boolean;
 };
 
+/**
+ * 現金以外の支払い方法（スマホ決済など）。サーバーの設定で決める。
+ * 押すとその場で「払ってもらった」として確定する（決済の画面はお客さんの端末側で確かめる）
+ */
+export type PaymentMethod = {
+  id: string;
+  name: string;
+  enabled?: boolean;
+};
+
 export type RegisterStatus = {
   is_open: boolean;
   cash_count: CashCount | null;
@@ -43,6 +53,8 @@ export type SalePayload = {
   cash_count: CashCount;
   occurred_at: string;
   operator: string;
+  /** 支払い方法。現金なら "cash"。現金以外のときは cash_count を全部 0 にする */
+  payment_method?: string;
 };
 
 export type ApiResult<T> =
@@ -99,6 +111,8 @@ export const api = {
   /** all が true なら、売り止め（enabled: false）の商品も含めて返す */
   products: (pw: string, all = false) =>
     request<{ products: Product[] }>("GET", all ? "/register/products?all=true" : "/register/products", pw),
+  /** 現金以外の支払い方法。まだ対応していないサーバーでは 404 */
+  paymentMethods: (pw: string) => request<{ payment_methods: PaymentMethod[] }>("GET", "/register/payment_methods", pw),
   /** 自動割引のルール（有効なものだけ） */
   discounts: (pw: string) => request<{ discounts: DiscountRule[] }>("GET", "/register/discounts", pw),
   cashThreshold: (pw: string) => request<CashThreshold>("GET", "/cash/threshold", pw),

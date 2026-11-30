@@ -24,6 +24,9 @@ export function renderHistory(app: App): HTMLElement {
         { class: "record__top" },
         h("span", { class: "record__id num" }, r.receiptId !== undefined ? `#${r.receiptId}` : time(r)),
         r.receiptId !== undefined ? h("span", { class: "muted num" }, time(r)) : null,
+        r.method && r.method !== "cash"
+          ? h("span", { class: "record__method" }, app.paymentMethods.find((m) => m.id === r.method)?.name ?? r.method)
+          : null,
         h("span", { class: "record__total num" }, yen(r.total)),
       ),
       h("div", { class: "record__items" }, items(r)),

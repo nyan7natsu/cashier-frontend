@@ -1,4 +1,4 @@
-import { api, describeFailure, type CashThreshold, type Operator, type Product } from "./api.ts";
+import { api, describeFailure, type CashThreshold, type Operator, type PaymentMethod, type Product } from "./api.ts";
 import { h, toast } from "./dom.ts";
 import { config } from "./config.ts";
 import { addTally, DENOMS, emptyTally, fromCashCount, planChange, type ChangePlan, type Denom, type Tally } from "./money.ts";
@@ -29,6 +29,8 @@ export class App {
   products: Product[] = parseJson<Product[]>(load("products")) ?? [];
   /** 自動割引のルール（最後に取れたもの） */
   discounts: DiscountRule[] = parseJson<DiscountRule[]>(load("discounts")) ?? [];
+  /** 現金以外の支払い方法（サーバーの設定）。オフラインでも出せるよう前回の分を覚えておく */
+  paymentMethods: PaymentMethod[] = parseJson<PaymentMethod[]>(load("payment_methods")) ?? [];
   /** 割引のルールを最後にサーバーから取れた時刻 */
   discountsAt: number | null = Number(load("discounts_at")) || null;
   /** サーバーが記録しているレジのお金（最後に取れたもの） */
@@ -184,13 +186,24 @@ export class App {
    */
   async loadMaster(): Promise<boolean> {
     if (!this.password) return false;
-    const before = JSON.stringify([this.operators, this.products, this.discounts]);
-    const [ops, prods, threshold, discounts] = await Promise.all([
+    const before = JSON.stringify([this.operators, this.products, this.discounts, this.paymentMethods]);
+    const [ops, prods, threshold, discounts, methods] = await Promise.all([
       api.operators(this.password),
       api.products(this.password, this.showAll),
       api.cashThreshold(this.password),
       api.discounts(this.password),
+      api.paymentMethods(this.password),
     ]);
+    if (methods.ok && Array.isArray(methods.data.payment_methods)) {
+      this.paymentMethods = methods.data.payment_methods.filter(
+        (m) => m.enabled !== false && typeof m.id === "string" && m.id !== "cash" && typeof m.name === "string",
+      );
+      save("payment_methods", JSON.stringify(this.paymentMethods));
+    } else if (!methods.ok && methods.kind === "http" && methods.status === 404) {
+      // 支払い方法にまだ対応していないサーバー。現金だけにする
+      this.paymentMethods = [];
+      save("payment_methods", null);
+    }
     if (discounts.ok && Array.isArray(discounts.data.discounts)) {
       // 形の合わないもの（take がないなど）は使わない
       this.discounts = discounts.data.discounts.filter(
@@ -217,7 +230,7 @@ export class App {
       if (ops.ok === false && ops.kind === "http" && ops.status === 401) this.setRegister("unauthorized");
       else if (ops.ok === false && ops.kind === "network") this.setRegister("offline");
     }
-    return JSON.stringify([this.operators, this.products, this.discounts]) !== before;
+    return JSON.stringify([this.operators, this.products, this.discounts, this.paymentMethods]) !== before;
   }
 
   dropUnavailableNow(): void {

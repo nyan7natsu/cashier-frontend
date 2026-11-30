@@ -10,6 +10,8 @@ export type SaleRecord = {
   deposit: number;
   change: Tally;
   status: SaleStatus;
+  /** 支払い方法（無ければ現金） */
+  method?: string;
   receiptId?: number;
   /** 最後に送れなかった理由 */
   error?: string;

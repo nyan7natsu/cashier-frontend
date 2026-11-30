@@ -1,8 +1,9 @@
 import type { App } from "../app.ts";
 import { config } from "../config.ts";
-import { h } from "../dom.ts";
+import { h, onKeys } from "../dom.ts";
 import { yen } from "../money.ts";
 import { changeList } from "../money-view.ts";
+import { checkoutLayer, saleTicket } from "./checkout.ts";
 
 export function renderDone(app: App): HTMLElement {
   const key = app.lastSaleKey;
@@ -13,6 +14,8 @@ export function renderDone(app: App): HTMLElement {
   }
 
   const changeAmount = first.deposit - first.total;
+  // 現金以外で払ってもらった会計は、おつりの代わりに支払い方法を出す
+  const method = first.method && first.method !== "cash" ? (app.paymentMethods.find((m) => m.id === first.method)?.name ?? first.method) : null;
 
   const head = h("div", { style: "display:contents" });
   const next = h("button", { class: "btn btn--primary", onclick: () => goNext() });
@@ -83,17 +86,37 @@ export function renderDone(app: App): HTMLElement {
     "div",
     { class: "done" },
     head,
-    h(
-      "div",
-      { class: `change change--done${changeAmount === 0 ? " is-none" : ""}` },
-      h("div", { class: "row" }, h("span", { class: "row__label" }, "おつり"), h("span", { class: "row__value num" }, yen(changeAmount))),
-      changeAmount > 0 ? changeList(first.change) : h("p", { class: "give__none" }, "おつりはありません"),
-    ),
+    method
+      ? h(
+          "div",
+          { class: "change change--done change--method" },
+          h("div", { class: "row" }, h("span", { class: "row__label" }, method), h("span", { class: "row__value num" }, yen(first.total))),
+          h("p", { class: "give__none" }, `${method} で決済しました（おつりなし）`),
+        )
+      : h(
+          "div",
+          { class: `change change--done${changeAmount === 0 ? " is-none" : ""}` },
+          h("div", { class: "row" }, h("span", { class: "row__label" }, "おつり"), h("span", { class: "row__value num" }, yen(changeAmount))),
+          changeAmount > 0 ? changeList(first.change) : h("p", { class: "give__none" }, "おつりはありません"),
+        ),
     h("div", { class: "row row--small", style: "align-self:stretch" }, h("span", { class: "row__label" }, "合計"), h("span", { class: "row__value num" }, yen(first.total))),
-    h("div", { class: "row row--small", style: "align-self:stretch" }, h("span", { class: "row__label" }, "預かり"), h("span", { class: "row__value num" }, yen(first.deposit))),
+    method
+      ? null
+      : h("div", { class: "row row--small", style: "align-self:stretch" }, h("span", { class: "row__label" }, "預かり"), h("span", { class: "row__value num" }, yen(first.deposit))),
   );
 
   draw();
   app.onStateChange = draw;
-  return h("div", { class: "screen" }, body, h("div", { class: "foot" }, next));
+
+  // PC では Enter で次の会計へ。確定の Enter を押しっぱなしにしても、ここで止まるように
+  onKeys(next, (e) => {
+    if (e.key !== "Enter") return false;
+    if (!e.repeat) goNext();
+    return true;
+  });
+
+  // 横向きのときに真ん中に出す、確定した会計の明細
+  const ticket = h("aside", { class: "checkout__ticket ticket", "aria-label": "明細" }, ...saleTicket(app, first));
+  const panel = h("div", { class: "screen screen--done" }, body, h("div", { class: "foot" }, next));
+  return checkoutLayer(app, "done", panel, ticket, goNext);
 }
