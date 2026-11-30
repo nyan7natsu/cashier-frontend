@@ -1,16 +1,21 @@
 import "./style.css";
 import { h, toast } from "../dom.ts";
 import { api, describe, LOGIN_URL, LOGOUT_URL, type Session, type Status } from "./api.ts";
-import { renderCount, renderHome, renderItems, renderSales } from "./pages.ts";
+import { renderDiscounts, renderProducts } from "./catalog.ts";
+import { renderCount, renderHome, renderSales } from "./pages.ts";
+import { renderReceipts, renderReport } from "./report.ts";
 
-export type Page = "home" | "open" | "x" | "sales" | "items";
+export type Page = "home" | "open" | "x" | "sales" | "receipts" | "report" | "products" | "discounts";
 
 const PAGES: { id: Page; label: string; icon: string }[] = [
   { id: "home", label: "ホーム", icon: "⌂" },
   { id: "open", label: "開局", icon: "↗" },
   { id: "x", label: "点検 (X)", icon: "✓" },
   { id: "sales", label: "売上・取消", icon: "≡" },
-  { id: "items", label: "材料", icon: "◫" },
+  { id: "receipts", label: "レシート", icon: "▤" },
+  { id: "report", label: "集計", icon: "▥" },
+  { id: "products", label: "商品", icon: "◫" },
+  { id: "discounts", label: "割引", icon: "％" },
 ];
 
 /** backstage 全体の状態 */
@@ -50,8 +55,10 @@ export class BackStage {
   }
 
   get page(): Page {
-    const p = location.hash.replace(/^#\/?/, "") as Page;
-    return PAGES.some((x) => x.id === p) ? p : "home";
+    const p = location.hash.replace(/^#\/?/, "").split("/")[0];
+    // 前の「材料」ページは、集計に入った
+    if (p === "items") return "report";
+    return PAGES.some((x) => x.id === p) ? (p as Page) : "home";
   }
 
   go(page: Page): void {
@@ -98,6 +105,8 @@ export class BackStage {
   private route(): void {
     if (!this.session) return;
     this.onStatus = null;
+    // 前のページで開いていたダイアログは閉じる（ページを移っても残るため）
+    for (const d of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) d.close();
     const page = this.page;
     this.nav.replaceChildren(
       ...PAGES.map((p) =>
@@ -109,14 +118,26 @@ export class BackStage {
         ),
       ),
     );
-    const view =
-      page === "home"
-        ? renderHome(this)
-        : page === "sales"
-          ? renderSales(this)
-          : page === "items"
-            ? renderItems(this)
-            : renderCount(this, page);
+    // #/receipts/123 なら、そのレシートを開く
+    const focus = Number(location.hash.split("/")[2]);
+    const view = (() => {
+      switch (page) {
+        case "home":
+          return renderHome(this);
+        case "sales":
+          return renderSales(this);
+        case "receipts":
+          return renderReceipts(this, Number.isInteger(focus) && focus > 0 ? focus : undefined);
+        case "report":
+          return renderReport(this);
+        case "products":
+          return renderProducts(this);
+        case "discounts":
+          return renderDiscounts(this);
+        default:
+          return renderCount(this, page);
+      }
+    })();
     this.main.replaceChildren(view);
     this.renderUser();
     this.renderPill();

@@ -1,19 +1,20 @@
 import { h, toast } from "../dom.ts";
-import { yen } from "../money.ts";
+import { DENOMS, yen, type CashCount } from "../money.ts";
+import { denomName } from "../money-view.ts";
 import { api, describe, discountOf, type Mismatch, type Product, type SaleEntry } from "./api.ts";
 import qrcode from "qrcode-generator";
 import { countForm } from "./count.ts";
 import { download, salesCsv, stamp } from "./csv.ts";
 import type { BackStage } from "./main.ts";
 
-const time = (iso: string) =>
+export const time = (iso: string) =>
   new Date(iso).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" });
 
 /** replaceChildren に渡すため、null などを取り除く */
-const nodes = (...xs: (Node | string | null | false | undefined)[]): (Node | string)[] =>
+export const nodes = (...xs: (Node | string | null | false | undefined)[]): (Node | string)[] =>
   xs.filter((x): x is Node | string => x !== null && x !== false && x !== undefined);
 
-const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : "±"}${yen(Math.abs(n))}`;
+export const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : "±"}${yen(Math.abs(n))}`;
 
 // ---------- ホーム ----------
 
@@ -50,8 +51,11 @@ export function renderHome(app: BackStage): HTMLElement {
           ? h("a", { class: "tile", href: "#/x" }, h("b", null, "点検 (X)"), h("span", { class: "muted" }, "今レジにあるお金を数えて、記録しておきます"))
           : null,
         h("a", { class: "tile", href: "#/sales" }, h("b", null, "売上・取消"), h("span", { class: "muted" }, "今日の会計の一覧と集計。打ち間違いの取消（VOID）")),
-        h("a", { class: "tile", href: "#/items" }, h("b", null, "材料"), h("span", { class: "muted" }, "これまでに売れた分で、どの材料をどれだけ使ったか")),
+        h("a", { class: "tile", href: "#/report" }, h("b", null, "集計"), h("span", { class: "muted" }, "区間ごとの精算、時間帯ごとの売上、商品と材料の数")),
+        h("a", { class: "tile", href: "#/receipts" }, h("b", null, "レシート"), h("span", { class: "muted" }, "台帳の記録を番号や区間で探して、中身を見ます")),
+        h("a", { class: "tile", href: "#/products" }, h("b", null, "商品・割引"), h("span", { class: "muted" }, "レジに出す商品と自動割引を編集します")),
       ),
+      st?.cash_count ? drawerCard(st.cash_count) : null,
       h("p", { class: "muted small" }, "閉局と入金・出金は Discord のコマンドで行います。"),
       resetQrCard(),
       ),
@@ -60,7 +64,46 @@ export function renderHome(app: BackStage): HTMLElement {
 
   draw();
   app.onStatus = draw;
+  // 金種ごとの「少ない・多い」の目安。読めたら描き直す（読めないサーバーでは枚数だけ出す）
+  if (!threshold) {
+    void api.threshold().then((r) => {
+      if (!r.ok) return;
+      threshold = r.data;
+      if (body.isConnected) draw();
+    });
+  }
   return body;
+}
+
+let threshold: { near_full: CashCount; near_empty: CashCount } | null = null;
+
+/** レジのお金の内訳（台帳から計算した、今あるはずの枚数） */
+function drawerCard(c: CashCount): HTMLElement {
+  const t = threshold;
+  const shown = DENOMS.filter((d) => d !== 2000 || c.yen_2000 !== 0);
+  return h(
+    "section",
+    { class: "card section" },
+    h("h2", null, "レジのお金（今あるはずの枚数）"),
+    h(
+      "div",
+      { class: "drawer-grid" },
+      ...shown.map((d) => {
+        const n = c[`yen_${d}`] ?? 0;
+        const low = t && t.near_empty[`yen_${d}`] >= 0 && n <= t.near_empty[`yen_${d}`];
+        const high = t && t.near_full[`yen_${d}`] >= 0 && n >= t.near_full[`yen_${d}`];
+        return h(
+          "div",
+          { class: `drawer-cell${low ? " is-low" : high ? " is-high" : ""}` },
+          h("span", { class: "drawer-cell__name" }, denomName(d)),
+          h("span", { class: "num drawer-cell__count" }, `${n} 枚`),
+          h("span", { class: "num muted small" }, yen(d * n)),
+          low ? h("span", { class: "tag" }, "▼ 少ない") : high ? h("span", { class: "tag tag--warn" }, "▲ 多い") : null,
+        );
+      }),
+    ),
+    h("p", { class: "muted small" }, t ? "目安より少ない・多い金種に印を付けています。" : "金種ごとの目安は、サーバーが BackStage のログインで /api/cash/threshold を返せるようになると出ます。"),
+  );
 }
 
 /**
@@ -404,73 +447,6 @@ export function renderSales(app: BackStage): HTMLElement {
   return body;
 }
 
-// ---------- 材料 ----------
-
-export function renderItems(app: BackStage): HTMLElement {
-  const body = h("div", { class: "page" });
-  const table = h("div", { class: "card items-used" }, h("p", { class: "muted pad" }, "読み込んでいます…"));
-  const updated = h("span", { class: "muted small" });
-
-  async function load(): Promise<void> {
-    const [items, prods] = await Promise.all([api.items(), api.products()]);
-    if (!items.ok) {
-      if (items.kind === "http" && items.status === 401) return app.expired();
-      table.replaceChildren(h("p", { class: "muted pad" }, `材料の集計を取れませんでした。${describe(items)}`));
-      return;
-    }
-    const counts = items.data.item_counts ?? {};
-    const products = prods.ok ? prods.data.products : [];
-
-    // products.yaml に出てくる順に並べる（パン → あん → 飲み物、のように紙の表と揃う）。
-    // どの商品に使われているかも、あわせて出す
-    const order: string[] = [];
-    const usedIn = new Map<string, string[]>();
-    for (const p of products) {
-      for (const it of p.items ?? []) {
-        if (!order.includes(it.product_name)) order.push(it.product_name);
-        const label = p.enabled === false ? `${p.name}（売り止め）` : p.name;
-        usedIn.set(it.product_name, [...(usedIn.get(it.product_name) ?? []), label]);
-      }
-    }
-    for (const name of Object.keys(counts)) if (!order.includes(name)) order.push(name);
-
-    updated.textContent = `${new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" })} 時点`;
-    if (order.length === 0) {
-      table.replaceChildren(h("p", { class: "muted pad" }, "まだ材料の情報がありません。products.yaml に items を書くと出てきます。"));
-      return;
-    }
-    table.replaceChildren(
-      h("div", { class: "items-used__row items-used__head", "aria-hidden": "true" }, h("span", null, "材料"), h("span", null, "使った量")),
-      ...order.map((name) =>
-        h(
-          "div",
-          { class: `items-used__row${counts[name] ? "" : " is-zero"}` },
-          h(
-            "span",
-            { class: "items-used__name" },
-            h("b", null, name),
-            usedIn.has(name) ? h("span", { class: "muted small" }, usedIn.get(name)!.join("、")) : null,
-          ),
-          h("span", { class: "num items-used__qty" }, (counts[name] ?? 0).toLocaleString("ja-JP")),
-        ),
-      ),
-    );
-  }
-
-  body.append(
-    h(
-      "div",
-      { class: "page__head" },
-      h("h1", { class: "page__title" }, "材料"),
-      h("span", { class: "page__tools" }, updated, h("button", { class: "btn", type: "button", onclick: () => void load() }, "読み直す")),
-      h("p", { class: "muted" }, "これまでに売れた分（取消を除く、全期間）で、各材料をどれだけ使ったかの合計です。数量は products.yaml の items の値をそのまま足しています。"),
-    ),
-    table,
-  );
-  void load();
-  return body;
-}
-
 // ---------- 売上の読み込みと集計 ----------
 
 async function loadSales(app?: BackStage): Promise<{ sales: SaleEntry[]; products: Map<number, Product> } | null> {
@@ -549,9 +525,9 @@ function summaryView(sales: SaleEntry[], products: Map<number, Product>): HTMLEl
 
 // ---------- ダイアログ ----------
 
-type Action = { label: string; danger?: boolean; keepOpen?: boolean; run?: (close: () => void) => void | Promise<void> };
+export type Action = { label: string; danger?: boolean; primary?: boolean; keepOpen?: boolean; run?: (close: () => void) => void | Promise<void> };
 
-function modal(title: string, content: HTMLElement, actions: Action[]): Promise<void> {
+export function modal(title: string, content: HTMLElement, actions: Action[]): Promise<void> {
   return new Promise((resolve) => {
     const dialog = h("dialog", { class: "modal", "aria-label": title });
     const close = () => dialog.close();
@@ -565,7 +541,7 @@ function modal(title: string, content: HTMLElement, actions: Action[]): Promise<
           h(
             "button",
             {
-              class: `btn${a.danger ? " btn--danger" : ""}`,
+              class: `btn${a.danger ? " btn--danger" : a.primary ? " btn--primary" : ""}`,
               type: "button",
               onclick: async () => {
                 if (!a.keepOpen) close();

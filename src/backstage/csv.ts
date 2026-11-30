@@ -8,7 +8,7 @@ import { discountOf, type Product, type SaleEntry } from "./api.ts";
  * 取消済みの会計も含め、「取消」列で見分けられるようにする。
  */
 export function salesCsv(sales: SaleEntry[], products: Map<number, Product>): string {
-  const header = ["台帳番号", "日時", "取消", "担当者ID", "商品ID", "商品名", "カテゴリー", "単価", "数量", "金額", "会計の合計"];
+  const header = ["台帳番号", "日時", "取消", "支払い方法", "担当者ID", "商品ID", "商品名", "カテゴリー", "単価", "数量", "金額", "会計の合計"];
   const rows: (string | number)[][] = [];
 
   for (const s of [...sales].sort((a, b) => a.id - b.id)) {
@@ -16,7 +16,7 @@ export function salesCsv(sales: SaleEntry[], products: Map<number, Product>): st
     const voided = Boolean(s.voided ?? e.voided) ? "取消" : "";
     const discount = discountOf(e);
     const total = e.items.reduce((sum, it) => sum + it.unit_price * it.quantity, 0) - discount;
-    const base = [s.id, jst(e.occurred_at), voided, String(e.operator)];
+    const base = [s.id, jst(e.occurred_at), voided, e.payment_method ?? "cash", String(e.operator)];
     for (const it of e.items) {
       const p = products.get(it.product_id);
       rows.push([...base, it.product_id, p?.name ?? `商品 ${it.product_id}`, p?.category ?? "", it.unit_price, it.quantity, it.unit_price * it.quantity, total]);
