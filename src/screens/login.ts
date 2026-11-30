@@ -59,7 +59,7 @@ export function renderLogin(app: App): HTMLElement {
         input.select();
       },
     },
-    h("h1", { class: "title" }, "まんじゅう レジ"),
+    h("h1", { class: "title" }, "POS"),
     scan,
     h("div", { class: "or", "aria-hidden": "true" }, "または"),
     input,
